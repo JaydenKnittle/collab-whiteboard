@@ -7,6 +7,8 @@ function Canvas({ tool, color, lineWidth, initialCanvas }) {
   const isDrawingRef = useRef(false);
   const [remoteCursors, setRemoteCursors] = useState({});
   const cursorTimeouts = useRef({});
+  // Tracks the active drawing style so resize can restore it after canvas reset
+  const drawStyleRef = useRef({ strokeStyle: '#000000', lineWidth: 3 });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -31,6 +33,9 @@ function Canvas({ tool, color, lineWidth, initialCanvas }) {
       canvas.height = window.innerHeight - 140;
       context.lineCap = 'round';
       context.lineJoin = 'round';
+      // Restore the user's active drawing style, which is wiped when canvas.width is set
+      context.strokeStyle = drawStyleRef.current.strokeStyle;
+      context.lineWidth = drawStyleRef.current.lineWidth;
       context.drawImage(tempCanvas, 0, 0);
     };
 
@@ -120,8 +125,11 @@ function Canvas({ tool, color, lineWidth, initialCanvas }) {
   useEffect(() => {
     const context = contextRef.current;
     if (!context) return;
-    context.strokeStyle = tool === 'eraser' ? '#ffffff' : color;
-    context.lineWidth = tool === 'eraser' ? lineWidth * 2 : lineWidth;
+    const strokeStyle = tool === 'eraser' ? '#ffffff' : color;
+    const strokeWidth = tool === 'eraser' ? lineWidth * 2 : lineWidth;
+    context.strokeStyle = strokeStyle;
+    context.lineWidth = strokeWidth;
+    drawStyleRef.current = { strokeStyle, lineWidth: strokeWidth };
   }, [tool, color, lineWidth]);
 
   const drawLine = (x0, y0, x1, y1, strokeColor, strokeWidth) => {
