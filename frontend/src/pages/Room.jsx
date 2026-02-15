@@ -15,6 +15,7 @@ function Room() {
   const [userColor, setUserColor] = useState('');
   const [users, setUsers] = useState([]);
   const [stickyNotes, setStickyNotes] = useState([]);
+  const [initialCanvasState, setInitialCanvasState] = useState([]);
 
   // Drawing tool state
   const [tool, setTool] = useState('pen');
@@ -27,13 +28,11 @@ function Room() {
       return;
     }
 
-    // Generate user info
     const name = generateRandomName();
     const userCol = generateUserColor();
     setUserName(name);
     setUserColor(userCol);
 
-    // Connect to socket
     const socket = socketService.connect();
 
     socket.on('connect', () => {
@@ -42,44 +41,54 @@ function Room() {
       setConnected(true);
     });
 
-    // Listen for users
     socketService.onRoomUsers((roomUsers) => {
       setUsers(roomUsers);
     });
 
-    socketService.onCanvasState(({ stickyNotes: notes }) => {
-  if (notes && notes.length > 0) {
-    setStickyNotes(notes);
-  }
-});
+    socketService.onCanvasState(({ canvas, stickyNotes: notes }) => {
+      if (canvas && canvas.length > 0) {
+        setInitialCanvasState(canvas);
+      }
+      if (notes && notes.length > 0) {
+        setStickyNotes(notes);
+      }
+    });
 
-socketService.onAddSticky((note) => {
-  setStickyNotes((prev) => {
-    // Check if note already exists (avoid duplicates)
-    if (prev.find(n => n.id === note.id)) {
-      return prev;
-    }
-    return [...prev, note];
-  });
-});
+    socketService.onAddSticky((note) => {
+      setStickyNotes((prev) => {
+        if (prev.find((n) => n.id === note.id)) return prev;
+        return [...prev, note];
+      });
+    });
 
-socketService.onUpdateSticky((data) => {
-  setStickyNotes((prev) =>
-    prev.map((note) =>
-      note.id === data.id
-        ? { ...note, text: data.text, x: data.x, y: data.y }
-        : note
-    )
-  );
-});
+    socketService.onUpdateSticky((data) => {
+      setStickyNotes((prev) =>
+        prev.map((note) =>
+          note.id === data.id
+            ? { ...note, text: data.text, x: data.x, y: data.y }
+            : note
+        )
+      );
+    });
 
-socketService.onDeleteSticky((id) => {
-  setStickyNotes((prev) => prev.filter((note) => note.id !== id));
-});
+    socketService.onDeleteSticky((id) => {
+      setStickyNotes((prev) => prev.filter((note) => note.id !== id));
+    });
+
+    // clear-canvas is broadcast to all clients, so sticky notes must be cleared here too
+    socketService.onClearCanvas(() => {
+      setStickyNotes([]);
+    });
 
     return () => {
+      socketService.off('connect');
+      socketService.off('room-users');
+      socketService.off('canvas-state');
+      socketService.off('add-sticky');
+      socketService.off('update-sticky');
+      socketService.off('delete-sticky');
+      socketService.off('clear-canvas');
       socketService.disconnect();
-       socketService.disconnect();
     };
   }, [roomId, navigate]);
 
@@ -103,8 +112,9 @@ socketService.onDeleteSticky((id) => {
 
   const handleClearCanvas = () => {
     if (window.confirm('Clear the entire canvas? This cannot be undone.')) {
+      // Server broadcasts 'clear-canvas' back to all clients (including us),
+      // which triggers onClearCanvas above to clear sticky notes.
       socketService.emitClearCanvas();
-      setStickyNotes([]);
     }
   };
 
@@ -150,9 +160,9 @@ socketService.onDeleteSticky((id) => {
           lineWidth={lineWidth}
           userName={userName}
           userColor={userColor}
+          initialCanvas={initialCanvasState}
         />
 
-        {/* Sticky Notes */}
         {stickyNotes.map((note) => (
           <StickyNote
             key={note.id}

@@ -7,19 +7,19 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
   const [position, setPosition] = useState({ x: note.x, y: note.y });
   const noteRef = useRef(null);
   const dragOffset = useRef({ x: 0, y: 0 });
+  // Refs to avoid stale closures in document event handlers
+  const positionRef = useRef({ x: note.x, y: note.y });
+  const textRef = useRef(note.text);
 
   const handleMouseDown = (e) => {
-    // Only drag from the header, not the text area
-    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') {
-      return;
-    }
+    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
 
     e.preventDefault();
     setIsDragging(true);
-    
+
     dragOffset.current = {
-      x: e.clientX - position.x,
-      y: e.clientY - position.y,
+      x: e.clientX - positionRef.current.x,
+      y: e.clientY - positionRef.current.y,
     };
 
     document.addEventListener('mousemove', handleDocumentMouseMove);
@@ -29,6 +29,7 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
   const handleDocumentMouseMove = (e) => {
     const newX = e.clientX - dragOffset.current.x;
     const newY = e.clientY - dragOffset.current.y;
+    positionRef.current = { x: newX, y: newY };
     setPosition({ x: newX, y: newY });
   };
 
@@ -36,20 +37,22 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
     setIsDragging(false);
     document.removeEventListener('mousemove', handleDocumentMouseMove);
     document.removeEventListener('mouseup', handleDocumentMouseUp);
-    
-    // Emit position update
-    onUpdate(note.id, text, position.x, position.y);
+    // Use refs to get the latest position and text, avoiding stale closure values
+    onUpdate(note.id, textRef.current, positionRef.current.x, positionRef.current.y);
+  };
+
+  const handleTextChange = (e) => {
+    textRef.current = e.target.value;
+    setText(e.target.value);
   };
 
   const handleSave = () => {
     setIsEditing(false);
-    onUpdate(note.id, text, position.x, position.y);
+    onUpdate(note.id, textRef.current, positionRef.current.x, positionRef.current.y);
   };
 
   const handleDoubleClick = () => {
-    if (isOwner) {
-      setIsEditing(true);
-    }
+    if (isOwner) setIsEditing(true);
   };
 
   return (
@@ -58,8 +61,8 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
       className={`absolute w-64 bg-yellow-200 dark:bg-yellow-600 rounded-lg shadow-2xl transition-transform select-none ${
         isDragging ? 'cursor-grabbing scale-105 z-50' : 'cursor-grab z-10'
       }`}
-      style={{ 
-        left: `${position.x}px`, 
+      style={{
+        left: `${position.x}px`,
         top: `${position.y}px`,
         userSelect: 'none',
       }}
@@ -93,7 +96,7 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
           <div>
             <textarea
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={handleTextChange}
               className="w-full h-40 bg-transparent border-none outline-none resize-none text-yellow-900 dark:text-yellow-100 placeholder-yellow-700 dark:placeholder-yellow-300"
               placeholder="Type your note..."
               autoFocus

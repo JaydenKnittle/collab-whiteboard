@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import socketService from '../services/socket';
 
-function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
+function Canvas({ tool, color, lineWidth, initialCanvas }) {
   const canvasRef = useRef(null);
   const contextRef = useRef(null);
   const isDrawingRef = useRef(false);
@@ -12,17 +12,14 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // Set canvas size
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight - 140;
 
-    // Get 2D context
     const context = canvas.getContext('2d');
     context.lineCap = 'round';
     context.lineJoin = 'round';
     contextRef.current = context;
 
-    // Handle window resize
     const handleResize = () => {
       const tempCanvas = document.createElement('canvas');
       const tempContext = tempCanvas.getContext('2d');
@@ -32,12 +29,13 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
 
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight - 140;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
       context.drawImage(tempCanvas, 0, 0);
     };
 
     window.addEventListener('resize', handleResize);
 
-    // Socket listeners
     socketService.onDraw((data) => {
       if (data.type === 'draw') {
         drawLine(data.x0, data.y0, data.x1, data.y1, data.color, data.width);
@@ -45,17 +43,17 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
     });
 
     socketService.onClearCanvas(() => {
-      clearCanvas();
+      const ctx = contextRef.current;
+      const cvs = canvasRef.current;
+      if (ctx && cvs) ctx.clearRect(0, 0, cvs.width, cvs.height);
       setRemoteCursors({});
     });
 
     socketService.onCursorMove((data) => {
-      // Clear existing timeout for this user
       if (cursorTimeouts.current[data.userId]) {
         clearTimeout(cursorTimeouts.current[data.userId]);
       }
 
-      // Update cursor position
       setRemoteCursors((prev) => ({
         ...prev,
         [data.userId]: {
@@ -66,48 +64,62 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
         },
       }));
 
-      // Remove cursor after 5 seconds of inactivity
       cursorTimeouts.current[data.userId] = setTimeout(() => {
         setRemoteCursors((prev) => {
-          const newCursors = { ...prev };
-          delete newCursors[data.userId];
-          return newCursors;
+          const next = { ...prev };
+          delete next[data.userId];
+          return next;
         });
+        delete cursorTimeouts.current[data.userId];
       }, 5000);
     });
 
     socketService.onUserLeft((userId) => {
-      // Clear timeout for leaving user
       if (cursorTimeouts.current[userId]) {
         clearTimeout(cursorTimeouts.current[userId]);
         delete cursorTimeouts.current[userId];
       }
-      
-      // Remove cursor
       setRemoteCursors((prev) => {
-        const newCursors = { ...prev };
-        delete newCursors[userId];
-        return newCursors;
+        const next = { ...prev };
+        delete next[userId];
+        return next;
       });
     });
 
     return () => {
-      // Clear all cursor timeouts
-      Object.values(cursorTimeouts.current).forEach(timeout => clearTimeout(timeout));
-      
+      Object.values(cursorTimeouts.current).forEach(clearTimeout);
+      cursorTimeouts.current = {};
       window.removeEventListener('resize', handleResize);
       socketService.off('draw');
-      socketService.off('clear-canvas');
       socketService.off('cursor-move');
       socketService.off('user-left');
+      // Note: 'clear-canvas' is intentionally not removed here because
+      // Room.jsx also listens to it and handles cleanup there.
     };
   }, []);
+
+  // Replay canvas history when joining a room that already has drawings
+  useEffect(() => {
+    if (!initialCanvas || initialCanvas.length === 0 || !contextRef.current) return;
+    const context = contextRef.current;
+    initialCanvas.forEach((stroke) => {
+      if (stroke.type !== 'draw') return;
+      context.beginPath();
+      context.moveTo(stroke.x0, stroke.y0);
+      context.lineTo(stroke.x1, stroke.y1);
+      context.strokeStyle = stroke.color;
+      context.lineWidth = stroke.width;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      context.stroke();
+      context.closePath();
+    });
+  }, [initialCanvas]);
 
   // Update drawing style when tool/color/width changes
   useEffect(() => {
     const context = contextRef.current;
     if (!context) return;
-
     context.strokeStyle = tool === 'eraser' ? '#ffffff' : color;
     context.lineWidth = tool === 'eraser' ? lineWidth * 2 : lineWidth;
   }, [tool, color, lineWidth]);
@@ -115,72 +127,36 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
   const drawLine = (x0, y0, x1, y1, strokeColor, strokeWidth) => {
     const context = contextRef.current;
     if (!context) return;
-
+    // save/restore ensures remote strokes don't overwrite the local user's
+    // active strokeStyle/lineWidth set by the tool/color/lineWidth useEffect
+    context.save();
     context.beginPath();
     context.moveTo(x0, y0);
     context.lineTo(x1, y1);
     context.strokeStyle = strokeColor;
     context.lineWidth = strokeWidth;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
     context.stroke();
     context.closePath();
+    context.restore();
   };
 
-  const clearCanvas = () => {
-    const canvas = canvasRef.current;
-    const context = contextRef.current;
-    if (!canvas || !context) return;
-
-    context.clearRect(0, 0, canvas.width, canvas.height);
-  };
-
-  // Mouse events
   const startDrawing = (e) => {
     if (tool === 'sticky') return;
-
     const rect = canvasRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-
     isDrawingRef.current = true;
-    contextRef.current.beginPath();
-    contextRef.current.moveTo(x, y);
-  };
-
-  const draw = (e) => {
-    if (!isDrawingRef.current || tool === 'sticky') return;
-
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
     const context = contextRef.current;
-    const x0 = context.currentX || x;
-    const y0 = context.currentY || y;
-
-    // Draw locally
-    drawLine(x0, y0, x, y, context.strokeStyle, context.lineWidth);
-
-    // Emit to others
-    socketService.emitDraw({
-      type: 'draw',
-      x0,
-      y0,
-      x1: x,
-      y1: y,
-      color: context.strokeStyle,
-      width: context.lineWidth,
-    });
-
-    // Emit cursor position
-    socketService.emitCursorMove(x, y);
-
+    context.beginPath();
+    context.moveTo(x, y);
     context.currentX = x;
     context.currentY = y;
   };
 
   const stopDrawing = () => {
     if (!isDrawingRef.current) return;
-    
     isDrawingRef.current = false;
     const context = contextRef.current;
     if (context) {
@@ -194,13 +170,29 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    // Always emit cursor position
+    // Emit cursor position (once per mouse move, not duplicated inside draw)
     socketService.emitCursorMove(x, y);
 
-    // Draw if mouse is down
-    if (isDrawingRef.current) {
-      draw(e);
-    }
+    if (!isDrawingRef.current || tool === 'sticky') return;
+
+    const context = contextRef.current;
+    const x0 = context.currentX ?? x;
+    const y0 = context.currentY ?? y;
+
+    drawLine(x0, y0, x, y, context.strokeStyle, context.lineWidth);
+
+    socketService.emitDraw({
+      type: 'draw',
+      x0,
+      y0,
+      x1: x,
+      y1: y,
+      color: context.strokeStyle,
+      width: context.lineWidth,
+    });
+
+    context.currentX = x;
+    context.currentY = y;
   };
 
   return (
@@ -215,7 +207,6 @@ function Canvas({ roomId, tool, color, lineWidth, userName, userColor }) {
         style={{ touchAction: 'none' }}
       />
 
-      {/* Remote Cursors */}
       {Object.entries(remoteCursors).map(([userId, cursor]) => (
         <div
           key={userId}

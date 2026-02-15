@@ -9,16 +9,18 @@ const SocketService = require('./src/services/socketService');
 
 const app = express();
 const server = http.createServer(app);
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || 'http://localhost:3000';
+
 const io = new Server(server, {
   cors: {
-    origin: '*',
+    origin: ALLOWED_ORIGIN,
     methods: ['GET', 'POST'],
   },
 });
 
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+app.use(cors({ origin: ALLOWED_ORIGIN }));
 app.use(express.json());
 
 // Routes
