@@ -168,12 +168,13 @@ class SocketService {
         const note = room.stickyNotes.find((n) => n.id === id);
         if (!note) return;
 
-        // Only the note's owner can update it
-        if (note.userId !== socket.id) return;
-
-        note.text = sanitizeString(payload.text, MAX_STICKY_TEXT_LEN);
+        // Anyone in the room can move a note
         note.x = isValidNumber(payload.x) ? payload.x : note.x;
         note.y = isValidNumber(payload.y) ? payload.y : note.y;
+        // Only the owner can change the text
+        if (note.userId === socket.id) {
+          note.text = sanitizeString(payload.text, MAX_STICKY_TEXT_LEN);
+        }
 
         this.io.to(socket.roomId).emit('update-sticky', {
           id: note.id,

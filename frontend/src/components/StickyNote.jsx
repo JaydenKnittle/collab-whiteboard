@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 function StickyNote({ note, onUpdate, onDelete, isOwner }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -7,21 +7,40 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
   const [position, setPosition] = useState({ x: note.x, y: note.y });
   const noteRef = useRef(null);
   const dragOffset = useRef({ x: 0, y: 0 });
-  // Refs to avoid stale closures in document event handlers
   const positionRef = useRef({ x: note.x, y: note.y });
   const textRef = useRef(note.text);
+  const lastDragEmit = useRef(0);
+  // Ref mirror of isDragging — synchronously up to date, safe to read in effects/closures
+  const isDraggingRef = useRef(false);
+
+  // Sync text from remote updates (other user typed/saved)
+  useEffect(() => {
+    if (!isEditing) {
+      setText(note.text);
+      textRef.current = note.text;
+    }
+  }, [note.text, isEditing]);
+
+  // Sync position from remote updates (other user dragged).
+  // Uses isDraggingRef (not the isDragging state) to avoid the race condition
+  // where the server echo arrives before React commits isDragging = true,
+  // which would snap the position back mid-drag.
+  useEffect(() => {
+    if (!isDraggingRef.current) {
+      setPosition({ x: note.x, y: note.y });
+      positionRef.current = { x: note.x, y: note.y };
+    }
+  }, [note.x, note.y]);
 
   const handleMouseDown = (e) => {
     if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
-
     e.preventDefault();
+    isDraggingRef.current = true;
     setIsDragging(true);
-
     dragOffset.current = {
       x: e.clientX - positionRef.current.x,
       y: e.clientY - positionRef.current.y,
     };
-
     document.addEventListener('mousemove', handleDocumentMouseMove);
     document.addEventListener('mouseup', handleDocumentMouseUp);
   };
@@ -31,19 +50,30 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
     const newY = e.clientY - dragOffset.current.y;
     positionRef.current = { x: newX, y: newY };
     setPosition({ x: newX, y: newY });
+
+    // Emit live drag position, throttled to ~20fps
+    const now = Date.now();
+    if (now - lastDragEmit.current > 50) {
+      lastDragEmit.current = now;
+      onUpdate(note.id, textRef.current, newX, newY);
+    }
   };
 
   const handleDocumentMouseUp = () => {
+    isDraggingRef.current = false;
     setIsDragging(false);
     document.removeEventListener('mousemove', handleDocumentMouseMove);
     document.removeEventListener('mouseup', handleDocumentMouseUp);
-    // Use refs to get the latest position and text, avoiding stale closure values
+    // Final emit on drop to ensure the last position is synced
     onUpdate(note.id, textRef.current, positionRef.current.x, positionRef.current.y);
   };
 
   const handleTextChange = (e) => {
-    textRef.current = e.target.value;
-    setText(e.target.value);
+    const val = e.target.value;
+    textRef.current = val;
+    setText(val);
+    // Emit live as the user types so the other user sees it in real time
+    onUpdate(note.id, val, positionRef.current.x, positionRef.current.y);
   };
 
   const handleSave = () => {
@@ -68,7 +98,7 @@ function StickyNote({ note, onUpdate, onDelete, isOwner }) {
       }}
       onMouseDown={handleMouseDown}
     >
-      {/* Draggable Header */}
+      {/* Header */}
       <div className="px-4 py-3 border-b border-yellow-300 dark:border-yellow-700 cursor-grab active:cursor-grabbing">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-yellow-900 dark:text-yellow-100">
